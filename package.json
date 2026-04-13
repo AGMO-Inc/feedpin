@@ -1,6 +1,6 @@
 {
   "name": "@seamos/feedpin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "QA feedback overlay for React apps — capture screenshots, collect metadata, and create GitHub Issues",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
