@@ -2,6 +2,8 @@ export interface GitHubConfig {
   token: string;
   repo: string; // "owner/repo"
   projectId?: string; // GitHub Projects v2 node ID (e.g. "PVT_xxxxx")
+  projectStatusFieldId?: string; // Status field node ID in the project (e.g. "PVTSSF_xxxxx")
+  projectQaStatusOptionId?: string; // The "QA" single-select option ID within the Status field
 }
 
 interface CreateIssueParams {
@@ -104,14 +106,14 @@ export async function addSubIssue(
   }
 }
 
-/** Add an issue to a GitHub Projects v2 board (GraphQL) */
+/** Add an issue to a GitHub Projects v2 board (GraphQL), returns the project item node ID */
 export async function addToProject(
   config: GitHubConfig,
   issueNodeId: string
-): Promise<void> {
+): Promise<string | null> {
   const { token, projectId } = config;
   if (!projectId) {
-    return;
+    return null;
   }
 
   const mutation = `
@@ -140,15 +142,109 @@ export async function addToProject(
   if (data.errors) {
     throw new Error(`GraphQL error: ${JSON.stringify(data.errors)}`);
   }
+
+  return data.data?.addProjectV2ItemById?.item?.id ?? null;
 }
 
 /**
- * Upload a screenshot to the repo, then attach it to an issue comment
- * so GitHub generates a permanent `user-attachments` URL.
- *
- * For private repos, raw.githubusercontent.com URLs expire.
- * Instead we use the `https://github.com/{owner}/{repo}/raw/main/{path}` format
- * which works for authenticated GitHub users viewing issues.
+ * Set the Status field of a project item to the configured "QA" option.
+ * Requires projectStatusFieldId and projectQaStatusOptionId in GitHubConfig.
+ */
+export async function setProjectItemStatus(
+  config: GitHubConfig,
+  itemId: string
+): Promise<void> {
+  const { token, projectId, projectStatusFieldId, projectQaStatusOptionId } = config;
+  if (!projectId || !projectStatusFieldId || !projectQaStatusOptionId) {
+    return;
+  }
+
+  const mutation = `
+    mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+      updateProjectV2ItemFieldValue(input: {
+        projectId: $projectId
+        itemId: $itemId
+        fieldId: $fieldId
+        value: { singleSelectOptionId: $optionId }
+      }) {
+        projectV2Item { id }
+      }
+    }
+  `;
+
+  const res = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({
+      query: mutation,
+      variables: {
+        projectId,
+        itemId,
+        fieldId: projectStatusFieldId,
+        optionId: projectQaStatusOptionId,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`GitHub set project status failed: ${res.status} - ${err}`);
+  }
+
+  const data = await res.json();
+  if (data.errors) {
+    throw new Error(`GraphQL error: ${JSON.stringify(data.errors)}`);
+  }
+}
+
+const FEEDPIN_ASSETS_BRANCH = 'feedpin-assets';
+
+/**
+ * Creates an orphan branch (no parent commits) for storing QA screenshots.
+ * Uses Git Data API: blob → tree → commit (no parents) → ref
+ */
+async function createOrphanBranch(config: GitHubConfig): Promise<void> {
+  const { token, repo } = config;
+
+  const blob = await fetch(`${GITHUB_API}/repos/${repo}/git/blobs`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({ content: '# QA Screenshots\n', encoding: 'utf-8' }),
+  }).then((r) => r.json());
+
+  const tree = await fetch(`${GITHUB_API}/repos/${repo}/git/trees`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({
+      tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: blob.sha }],
+    }),
+  }).then((r) => r.json());
+
+  const commit = await fetch(`${GITHUB_API}/repos/${repo}/git/commits`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({
+      message: 'chore: init feedpin-assets branch',
+      tree: tree.sha,
+      parents: [],
+    }),
+  }).then((r) => r.json());
+
+  const refRes = await fetch(`${GITHUB_API}/repos/${repo}/git/refs`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({ ref: `refs/heads/${FEEDPIN_ASSETS_BRANCH}`, sha: commit.sha }),
+  });
+
+  if (!refRes.ok) {
+    const err = await refRes.text();
+    throw new Error(`Failed to create ${FEEDPIN_ASSETS_BRANCH} branch: ${refRes.status} - ${err}`);
+  }
+}
+
+/**
+ * Upload a screenshot to the feedpin-assets orphan branch.
+ * This keeps .feedpin-screenshots commits off main so CI/CD is not triggered.
  */
 export async function uploadScreenshot(
   config: GitHubConfig,
@@ -158,27 +254,37 @@ export async function uploadScreenshot(
   const { token, repo } = config;
 
   const pure = base64Data.replace(/^data:image\/\w+;base64,/, '');
-  const path = `.qa-screenshots/${filename}`;
+  const path = `.feedpin-screenshots/${filename}`;
 
-  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
-    method: 'PUT',
-    headers: headers(token),
-    body: JSON.stringify({
-      message: `[QA] screenshot: ${filename}`,
-      content: pure,
-    }),
-  });
+  const tryUpload = async (): Promise<Response> => {
+    return fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
+      method: 'PUT',
+      headers: headers(token),
+      body: JSON.stringify({
+        message: `[feedpin] screenshot: ${filename}`,
+        content: pure,
+        branch: FEEDPIN_ASSETS_BRANCH,
+      }),
+    });
+  };
+
+  let res = await tryUpload();
+
+  // Branch doesn't exist yet — create it and retry once
+  if (res.status === 422 || res.status === 404) {
+    await createOrphanBranch(config);
+    res = await tryUpload();
+  }
 
   if (!res.ok) {
     const err = await res.text();
     throw new Error(`Screenshot upload failed: ${res.status} - ${err}`);
   }
 
-  // Use GitHub UI raw URL — works for authenticated users viewing the issue
-  return `https://github.com/${repo}/raw/main/${path}`;
+  return `https://github.com/${repo}/raw/${FEEDPIN_ASSETS_BRANCH}/${path}`;
 }
 
-export interface QaFeedbackParams {
+export interface FeedpinFeedbackParams {
   version: string;
   title: string;
   reporterName: string;
@@ -216,35 +322,48 @@ const PRIORITY_LABELS: Record<string, string> = {
 };
 
 const TYPE_LABELS: Record<string, string> = {
-  feature: '기능',
-  design: '디자인',
+  qa: 'QA',
+  task: '기능 제안',
 };
 
 /**
- * Full QA feedback flow:
- * 1. Find or create version parent issue
- * 2. Upload screenshot
- * 3. Create bug issue with structured metadata
- * 4. Register as sub-issue
- * 5. Add to project board
+ * Full feedback flow:
+ *
+ * QA feedback (feedbackType === 'qa'):
+ *   1. Find or create [QA] <version> parent issue
+ *   2. Upload screenshot
+ *   3. Create [QA] issue with structured metadata
+ *   4. Register as sub-issue under version parent
+ *   5. Add to project board + set Status → "QA"
+ *
+ * Feature request (feedbackType === 'task'):
+ *   1. Upload screenshot
+ *   2. Create [Task] issue
+ *   3. Add to project board (No status)
  */
-export async function submitQaFeedback(
+export async function submitFeedback(
   config: GitHubConfig,
-  params: QaFeedbackParams
-): Promise<{ issueUrl: string; issueNumber: number; parentIssueNumber: number }> {
-  // 1. Find or create version parent issue
-  const versionTitle = `[QA] ${params.version}`;
-  let parentIssue = await findIssueByTitle(config, versionTitle);
+  params: FeedpinFeedbackParams
+): Promise<{ issueUrl: string; issueNumber: number; parentIssueNumber?: number }> {
+  const isQa = params.feedbackType === 'qa';
+  const prefix = isQa ? '[QA]' : '[Task]';
 
-  if (!parentIssue) {
-    parentIssue = await createIssue(config, {
-      title: versionTitle,
-      body: `## QA Report — ${params.version}\n\n이 이슈의 sub-issue로 개별 QA 피드백이 등록됩니다.`,
-      labels: ['qa-version'],
-    });
+  // 1. For QA only: find or create version parent issue
+  let parentIssue: GitHubIssue | null = null;
+  if (isQa) {
+    const versionTitle = `[QA] ${params.version}`;
+    parentIssue = await findIssueByTitle(config, versionTitle);
 
-    if (config.projectId) {
-      await addToProject(config, parentIssue.node_id);
+    if (!parentIssue) {
+      parentIssue = await createIssue(config, {
+        title: versionTitle,
+        body: `## QA Report — ${params.version}\n\n이 이슈의 sub-issue로 개별 QA 피드백이 등록됩니다.`,
+        labels: ['feedpin-version'],
+      });
+
+      if (config.projectId) {
+        await addToProject(config, parentIssue.node_id);
+      }
     }
   }
 
@@ -254,39 +373,48 @@ export async function submitQaFeedback(
     try {
       const filename = `qa-${Date.now()}.png`;
       screenshotUrl = await uploadScreenshot(config, params.screenshot, filename);
-    } catch {
-      // continue without screenshot
+    } catch (e) {
+      console.error('[feedpin] Screenshot upload failed:', e);
     }
   }
 
-  // 3. Create bug issue
-  const bugBody = buildBugIssueBody(params, screenshotUrl);
+  // 3. Create issue
+  const issueBody = buildBugIssueBody(params, screenshotUrl);
   const priorityLabel = `priority:${params.priority}`;
   const typeLabel = `type:${params.feedbackType}`;
+  const labels = isQa
+    ? ['bug', 'feedpin-feedback', priorityLabel, typeLabel]
+    : ['enhancement', typeLabel, priorityLabel];
 
-  const bugIssue = await createIssue(config, {
-    title: `[QA] [${params.reporterName}] ${params.title}`,
-    body: bugBody,
-    labels: ['bug', 'qa-feedback', priorityLabel, typeLabel],
+  const issue = await createIssue(config, {
+    title: `${prefix} [${params.reporterName}] ${params.title}`,
+    body: issueBody,
+    labels,
     assignees: params.assignees,
   });
 
-  // 4. Add as sub-issue
-  await addSubIssue(config, parentIssue.number, bugIssue.id);
+  // 4. For QA only: add as sub-issue under version parent
+  if (isQa && parentIssue) {
+    await addSubIssue(config, parentIssue.number, issue.id);
+  }
 
-  // 5. Add to project
+  // 5. Add to project board
   if (config.projectId) {
-    await addToProject(config, bugIssue.node_id);
+    const itemId = await addToProject(config, issue.node_id);
+    // QA: set Status to "QA" tab; Task: remains No status
+    if (isQa && itemId) {
+      await setProjectItemStatus(config, itemId);
+    }
   }
 
   return {
-    issueUrl: bugIssue.html_url,
-    issueNumber: bugIssue.number,
-    parentIssueNumber: parentIssue.number,
+    issueUrl: issue.html_url,
+    issueNumber: issue.number,
+    ...(parentIssue ? { parentIssueNumber: parentIssue.number } : {}),
   };
 }
 
-function buildBugIssueBody(params: QaFeedbackParams, screenshotUrl?: string): string {
+function buildBugIssueBody(params: FeedpinFeedbackParams, screenshotUrl?: string): string {
   const priorityLabel = PRIORITY_LABELS[params.priority] || params.priority;
   const typeLabel = TYPE_LABELS[params.feedbackType] || params.feedbackType;
 

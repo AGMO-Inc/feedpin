@@ -1,4 +1,4 @@
-export { default as QaOverlay } from './components/QaOverlay';
-export type { QaOverlayProps, QaOverlayUser, QaSubmitParams } from './components/QaOverlay';
-export { submitQaFeedback } from './api/github';
-export type { QaFeedbackParams, GitHubConfig } from './api/github';
+export { default as FeedpinOverlay } from './components/FeedpinOverlay';
+export type { FeedpinOverlayProps, FeedpinUser, FeedpinSubmitParams } from './components/FeedpinOverlay';
+export { submitFeedback } from './api/github';
+export type { FeedpinFeedbackParams, GitHubConfig } from './api/github';

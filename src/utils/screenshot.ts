@@ -21,9 +21,10 @@ export async function captureScreenshot(
       pixelRatio: 1,
     });
 
+    console.log('[feedpin] Screenshot captured, size:', dataUrl.length);
     return dataUrl;
   } catch (err) {
-    console.error('[qa-overlay] Screenshot capture failed:', err);
+    console.error('[feedpin] Screenshot capture failed:', err);
     return undefined;
   } finally {
     if (hideElement && prevDisplay !== undefined) {

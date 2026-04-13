@@ -1,5 +1,5 @@
 {
-  "name": "@sdm/qa-overlay",
+  "name": "@sdm/feedpin",
   "version": "0.1.0",
   "description": "QA feedback overlay for React apps — capture screenshots, collect metadata, and create GitHub Issues",
   "main": "./dist/index.cjs",
@@ -29,7 +29,9 @@
   },
   "typesVersions": {
     "*": {
-      "server": ["./dist/server.d.ts"]
+      "server": [
+        "./dist/server.d.ts"
+      ]
     }
   },
   "files": [
@@ -38,6 +40,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsup",
+    "pack": "npm run build && npm pack",
     "dev": "tsup --watch"
   },
   "peerDependencies": {
