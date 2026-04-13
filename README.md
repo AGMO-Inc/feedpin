@@ -1,13 +1,13 @@
-# @sdm/qa-overlay
+# @seamos/feedpin
 
 A QA feedback overlay for React apps.  
 Click on any element, and a **structured GitHub Issue** is created — right from the screen where the problem was found.
 
-## Why?
+## Why feedpin?
 
 QA feedback typically goes through a painful cycle: take a screenshot, post it on Slack, and hope someone turns it into a proper issue. Context gets lost, reproduction environments are missing, and feedback slips through the cracks.
 
-**qa-overlay creates the issue right where the problem happens.**
+**feedpin creates the issue right where the problem happens.**
 
 ### For Designers
 
@@ -26,15 +26,17 @@ QA feedback typically goes through a painful cycle: take a screenshot, post it o
 ## Features
 
 - **Hotkey toggle** — `Cmd+Shift+.` (Mac) / `Ctrl+Shift+.` (Windows/Linux)
-- **Element selection** — Hover to preview, click to select
-- **Auto screenshot** — Captures the selected element and attaches it to the issue
+- **Element selection** — Hover to preview with purple outline, click to select
+- **Feedback form** — AS-IS / TO-BE input, type and priority selection
+- **Auto screenshot** — Captures the selected element via html-to-image and attaches it to the issue
+- **Screenshot storage** — Uploaded to an orphan branch `feedpin-assets` (no main branch pollution)
 - **GitHub Issue creation** — Labels, assignees, sub-issues, and Projects v2 integration
-- **Auto environment capture** — Browser, OS, resolution, viewport, color scheme, etc.
+- **Auto environment capture** — Browser, OS, resolution, viewport, color scheme, language, and more
 
 ## Install
 
 ```bash
-pnpm add @sdm/qa-overlay
+npm install @seamos/feedpin
 ```
 
 ## Usage
@@ -42,92 +44,96 @@ pnpm add @sdm/qa-overlay
 ### Client (React)
 
 ```tsx
-import { QaOverlay } from '@sdm/qa-overlay';
+import { FeedpinOverlay } from '@seamos/feedpin';
 
-function App() {
+export default function App() {
   return (
     <>
-      <QaOverlay
+      <YourApp />
+      <FeedpinOverlay
         version="1.2.0"
-        user={{ email: 'qa@example.com', role: 'QA' }}
-        assignees={['octocat']}
+        user={{ email: "qa@company.com", role: "QA" }}
         onSubmit={async (params) => {
-          const res = await fetch('/api/qa-feedback', {
+          const res = await fetch('/api/feedpin', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(params),
           });
           return res.json(); // { issueUrl: string }
         }}
       />
-      {/* your app */}
     </>
   );
 }
 ```
 
-### Server (API Route)
+### Server (Next.js App Router)
 
 ```ts
-import { submitQaFeedback } from '@sdm/qa-overlay/server';
+import { submitFeedback } from '@seamos/feedpin/server';
 
-// Next.js API Route example
-export async function POST(request: Request) {
-  const params = await request.json();
-
-  const result = await submitQaFeedback(
-    {
-      token: process.env.GITHUB_TOKEN!,
-      repo: 'owner/repo',
-      projectId: 'PVT_xxxxx', // optional
-    },
-    params
-  );
-
+export async function POST(req: Request) {
+  const params = await req.json();
+  const result = await submitFeedback(params, {
+    token: process.env.GITHUB_TOKEN!,
+    repo: 'your-org/your-repo',
+    projectId: 'PVT_xxx',              // optional
+    projectStatusFieldId: 'PVTF_xxx',  // optional
+    projectQaStatusOptionId: 'xxx',    // optional
+  });
   return Response.json(result);
 }
 ```
 
-## API
+## API Reference
 
-### `<QaOverlay>` Props
+### `<FeedpinOverlay>` Props
 
 | Prop | Type | Required | Description |
-|---|---|---|---|
-| `onSubmit` | `(params: QaSubmitParams) => Promise<{ issueUrl: string }>` | Yes | Feedback submit handler |
+|------|------|----------|-------------|
 | `version` | `string` | Yes | Current app version (used for issue grouping) |
-| `user` | `{ email: string; role: string }` | - | Reporter info |
-| `metadata` | `Record<string, string>` | - | Additional metadata |
-| `assignees` | `string[]` | - | GitHub Issue assignees |
+| `onSubmit` | `(params) => Promise<{ issueUrl: string }>` | Yes | Feedback submit handler |
+| `user` | `{ email: string; role: string }` | — | Reporter info |
+| `metadata` | `Record<string, string>` | — | Custom metadata to include in the issue |
+| `assignees` | `string[]` | — | GitHub usernames to auto-assign on the issue |
 
-### `submitQaFeedback(config, params)`
+### `submitFeedback(params, config)`
 
 Server-side function that creates a GitHub Issue with full QA metadata.
 
 **GitHubConfig:**
 
 | Field | Type | Required | Description |
-|---|---|---|---|
+|-------|------|----------|-------------|
 | `token` | `string` | Yes | GitHub Personal Access Token |
 | `repo` | `string` | Yes | `"owner/repo"` format |
-| `projectId` | `string` | - | GitHub Projects v2 node ID |
+| `projectId` | `string` | — | GitHub Projects v2 node ID |
+| `projectStatusFieldId` | `string` | — | Projects Status field node ID |
+| `projectQaStatusOptionId` | `string` | — | "QA" status option ID |
 
 **Returns:** `{ issueUrl, issueNumber, parentIssueNumber }`
 
 ## How It Works
 
-1. Activate QA mode with the hotkey
-2. Click an element on the page
-3. Fill out the feedback form (summary, priority, AS-IS / TO-BE)
-4. On submit: screenshot is captured, GitHub Issue is created
-5. Issue is auto-linked as a sub-issue under the version parent
+1. Press the hotkey (`Cmd+Shift+.` / `Ctrl+Shift+.`) to enter QA mode — hovering over elements shows a purple outline
+2. Click an element to open the feedback form tooltip (AS-IS / TO-BE input, type and priority selection)
+3. On submit, html-to-image captures a screenshot of the selected element
+4. The screenshot is uploaded to the `feedpin-assets` orphan branch, keeping the main branch clean
+5. **QA type** — creates a sub-issue under a `[QA] {version}` parent issue for version-based tracking
+6. **Task type** — creates an independent issue
+7. If configured, the issue is automatically added to a GitHub Projects v2 board
+8. The overlay closes immediately; a toast notification appears on completion
+
+### Auto-collected Environment Info
+
+OS, browser, device type, viewport, screen resolution, device pixel ratio (DPR), color scheme (dark/light), language
 
 ## Development
 
 ```bash
 pnpm install
-pnpm build     # build
-pnpm dev       # watch mode
+pnpm dev     # watch mode
+pnpm build   # production build
+pnpm pack    # build + pack
 ```
 
 ## License
