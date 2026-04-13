@@ -1,10 +1,21 @@
-export interface GitHubConfig {
+export interface LocalConfig {
+  mode: "local";
+  outputDir?: string; // default: './feedpin-requests'
+}
+
+export interface RemoteConfig {
+  mode?: "remote";
   token: string;
   repo: string; // "owner/repo"
   projectId?: string; // GitHub Projects v2 node ID (e.g. "PVT_xxxxx")
   projectStatusFieldId?: string; // Status field node ID in the project (e.g. "PVTSSF_xxxxx")
   projectQaStatusOptionId?: string; // The "QA" single-select option ID within the Status field
 }
+
+export type FeedpinConfig = LocalConfig | RemoteConfig;
+
+/** @deprecated Use RemoteConfig instead */
+export type GitHubConfig = RemoteConfig;
 
 interface CreateIssueParams {
   title: string;
@@ -21,24 +32,33 @@ interface GitHubIssue {
   title: string;
 }
 
-const GITHUB_API = 'https://api.github.com';
+const GITHUB_API = "https://api.github.com";
+
+function resolveMode(config: FeedpinConfig): "local" | "remote" {
+  if ("mode" in config && config.mode === "local") return "local";
+  if (!("token" in config) && process.env.NODE_ENV === "development")
+    return "local";
+  return "remote";
+}
 
 function headers(token: string) {
   return {
     Authorization: `Bearer ${token}`,
-    Accept: 'application/vnd.github+json',
-    'Content-Type': 'application/json',
-    'X-GitHub-Api-Version': '2022-11-28',
+    Accept: "application/vnd.github+json",
+    "Content-Type": "application/json",
+    "X-GitHub-Api-Version": "2022-11-28",
   };
 }
 
 /** Search for an open issue by title prefix */
 export async function findIssueByTitle(
   config: GitHubConfig,
-  titleQuery: string
+  titleQuery: string,
 ): Promise<GitHubIssue | null> {
   const { token, repo } = config;
-  const q = encodeURIComponent(`repo:${repo} is:issue is:open in:title "${titleQuery}"`);
+  const q = encodeURIComponent(
+    `repo:${repo} is:issue is:open in:title "${titleQuery}"`,
+  );
 
   const res = await fetch(`${GITHUB_API}/search/issues?q=${q}&per_page=1`, {
     headers: headers(token),
@@ -60,12 +80,12 @@ export async function findIssueByTitle(
 /** Create a new issue */
 export async function createIssue(
   config: GitHubConfig,
-  params: CreateIssueParams
+  params: CreateIssueParams,
 ): Promise<GitHubIssue> {
   const { token, repo } = config;
 
   const res = await fetch(`${GITHUB_API}/repos/${repo}/issues`, {
-    method: 'POST',
+    method: "POST",
     headers: headers(token),
     body: JSON.stringify({
       title: params.title,
@@ -87,17 +107,17 @@ export async function createIssue(
 export async function addSubIssue(
   config: GitHubConfig,
   parentIssueNumber: number,
-  childIssueId: number
+  childIssueId: number,
 ): Promise<void> {
   const { token, repo } = config;
 
   const res = await fetch(
     `${GITHUB_API}/repos/${repo}/issues/${parentIssueNumber}/sub_issues`,
     {
-      method: 'POST',
+      method: "POST",
       headers: headers(token),
       body: JSON.stringify({ sub_issue_id: childIssueId }),
-    }
+    },
   );
 
   if (!res.ok) {
@@ -109,7 +129,7 @@ export async function addSubIssue(
 /** Add an issue to a GitHub Projects v2 board (GraphQL), returns the project item node ID */
 export async function addToProject(
   config: GitHubConfig,
-  issueNodeId: string
+  issueNodeId: string,
 ): Promise<string | null> {
   const { token, projectId } = config;
   if (!projectId) {
@@ -124,8 +144,8 @@ export async function addToProject(
     }
   `;
 
-  const res = await fetch('https://api.github.com/graphql', {
-    method: 'POST',
+  const res = await fetch("https://api.github.com/graphql", {
+    method: "POST",
     headers: headers(token),
     body: JSON.stringify({
       query: mutation,
@@ -152,9 +172,10 @@ export async function addToProject(
  */
 export async function setProjectItemStatus(
   config: GitHubConfig,
-  itemId: string
+  itemId: string,
 ): Promise<void> {
-  const { token, projectId, projectStatusFieldId, projectQaStatusOptionId } = config;
+  const { token, projectId, projectStatusFieldId, projectQaStatusOptionId } =
+    config;
   if (!projectId || !projectStatusFieldId || !projectQaStatusOptionId) {
     return;
   }
@@ -172,8 +193,8 @@ export async function setProjectItemStatus(
     }
   `;
 
-  const res = await fetch('https://api.github.com/graphql', {
-    method: 'POST',
+  const res = await fetch("https://api.github.com/graphql", {
+    method: "POST",
     headers: headers(token),
     body: JSON.stringify({
       query: mutation,
@@ -197,7 +218,7 @@ export async function setProjectItemStatus(
   }
 }
 
-const FEEDPIN_ASSETS_BRANCH = 'feedpin-assets';
+const FEEDPIN_ASSETS_BRANCH = "feedpin-assets";
 
 /**
  * Creates an orphan branch (no parent commits) for storing QA screenshots.
@@ -207,38 +228,45 @@ async function createOrphanBranch(config: GitHubConfig): Promise<void> {
   const { token, repo } = config;
 
   const blob = await fetch(`${GITHUB_API}/repos/${repo}/git/blobs`, {
-    method: 'POST',
+    method: "POST",
     headers: headers(token),
-    body: JSON.stringify({ content: '# QA Screenshots\n', encoding: 'utf-8' }),
+    body: JSON.stringify({ content: "# QA Screenshots\n", encoding: "utf-8" }),
   }).then((r) => r.json());
 
   const tree = await fetch(`${GITHUB_API}/repos/${repo}/git/trees`, {
-    method: 'POST',
+    method: "POST",
     headers: headers(token),
     body: JSON.stringify({
-      tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: blob.sha }],
+      tree: [
+        { path: "README.md", mode: "100644", type: "blob", sha: blob.sha },
+      ],
     }),
   }).then((r) => r.json());
 
   const commit = await fetch(`${GITHUB_API}/repos/${repo}/git/commits`, {
-    method: 'POST',
+    method: "POST",
     headers: headers(token),
     body: JSON.stringify({
-      message: 'chore: init feedpin-assets branch',
+      message: "chore: init feedpin-assets branch",
       tree: tree.sha,
       parents: [],
     }),
   }).then((r) => r.json());
 
   const refRes = await fetch(`${GITHUB_API}/repos/${repo}/git/refs`, {
-    method: 'POST',
+    method: "POST",
     headers: headers(token),
-    body: JSON.stringify({ ref: `refs/heads/${FEEDPIN_ASSETS_BRANCH}`, sha: commit.sha }),
+    body: JSON.stringify({
+      ref: `refs/heads/${FEEDPIN_ASSETS_BRANCH}`,
+      sha: commit.sha,
+    }),
   });
 
   if (!refRes.ok) {
     const err = await refRes.text();
-    throw new Error(`Failed to create ${FEEDPIN_ASSETS_BRANCH} branch: ${refRes.status} - ${err}`);
+    throw new Error(
+      `Failed to create ${FEEDPIN_ASSETS_BRANCH} branch: ${refRes.status} - ${err}`,
+    );
   }
 }
 
@@ -249,16 +277,16 @@ async function createOrphanBranch(config: GitHubConfig): Promise<void> {
 export async function uploadScreenshot(
   config: GitHubConfig,
   base64Data: string,
-  filename: string
+  filename: string,
 ): Promise<string> {
   const { token, repo } = config;
 
-  const pure = base64Data.replace(/^data:image\/\w+;base64,/, '');
+  const pure = base64Data.replace(/^data:image\/\w+;base64,/, "");
   const path = `.feedpin-screenshots/${filename}`;
 
   const tryUpload = async (): Promise<Response> => {
     return fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
-      method: 'PUT',
+      method: "PUT",
       headers: headers(token),
       body: JSON.stringify({
         message: `[feedpin] screenshot: ${filename}`,
@@ -315,15 +343,15 @@ export interface FeedpinFeedbackParams {
 }
 
 const PRIORITY_LABELS: Record<string, string> = {
-  urgent: '긴급',
-  high: '높음',
-  medium: '보통',
-  low: '낮음',
+  urgent: "긴급",
+  high: "높음",
+  medium: "보통",
+  low: "낮음",
 };
 
 const TYPE_LABELS: Record<string, string> = {
-  qa: 'QA',
-  task: '기능 제안',
+  qa: "QA",
+  task: "기능 제안",
 };
 
 /**
@@ -342,27 +370,43 @@ const TYPE_LABELS: Record<string, string> = {
  *   3. Add to project board (No status)
  */
 export async function submitFeedback(
-  config: GitHubConfig,
-  params: FeedpinFeedbackParams
-): Promise<{ issueUrl: string; issueNumber: number; parentIssueNumber?: number }> {
-  const isQa = params.feedbackType === 'qa';
-  const prefix = isQa ? '[QA]' : '[Task]';
+  config: FeedpinConfig,
+  params: FeedpinFeedbackParams,
+): Promise<{
+  issueUrl: string;
+  issueNumber: number;
+  parentIssueNumber?: number;
+}> {
+  // Local mode: save to filesystem instead of GitHub
+  if (resolveMode(config) === "local") {
+    const { saveLocalFeedback } = await import("./local");
+    const localConfig = config as LocalConfig;
+    return saveLocalFeedback(
+      localConfig.outputDir ?? "./feedpin-requests",
+      params,
+    );
+  }
+
+  const remoteConfig = config as RemoteConfig;
+
+  const isQa = params.feedbackType === "qa";
+  const prefix = isQa ? "[QA]" : "[Task]";
 
   // 1. For QA only: find or create version parent issue
   let parentIssue: GitHubIssue | null = null;
   if (isQa) {
     const versionTitle = `[QA] ${params.version}`;
-    parentIssue = await findIssueByTitle(config, versionTitle);
+    parentIssue = await findIssueByTitle(remoteConfig, versionTitle);
 
     if (!parentIssue) {
-      parentIssue = await createIssue(config, {
+      parentIssue = await createIssue(remoteConfig, {
         title: versionTitle,
         body: `## QA Report — ${params.version}\n\n이 이슈의 sub-issue로 개별 QA 피드백이 등록됩니다.`,
-        labels: ['feedpin-version'],
+        labels: ["feedpin-version"],
       });
 
-      if (config.projectId) {
-        await addToProject(config, parentIssue.node_id);
+      if (remoteConfig.projectId) {
+        await addToProject(remoteConfig, parentIssue.node_id);
       }
     }
   }
@@ -372,9 +416,13 @@ export async function submitFeedback(
   if (params.screenshot) {
     try {
       const filename = `qa-${Date.now()}.png`;
-      screenshotUrl = await uploadScreenshot(config, params.screenshot, filename);
+      screenshotUrl = await uploadScreenshot(
+        remoteConfig,
+        params.screenshot,
+        filename,
+      );
     } catch (e) {
-      console.error('[feedpin] Screenshot upload failed:', e);
+      console.error("[feedpin] Screenshot upload failed:", e);
     }
   }
 
@@ -383,10 +431,10 @@ export async function submitFeedback(
   const priorityLabel = `priority:${params.priority}`;
   const typeLabel = `type:${params.feedbackType}`;
   const labels = isQa
-    ? ['bug', 'feedpin-feedback', priorityLabel, typeLabel]
-    : ['enhancement', typeLabel, priorityLabel];
+    ? ["bug", "feedpin-feedback", priorityLabel, typeLabel]
+    : ["enhancement", typeLabel, priorityLabel];
 
-  const issue = await createIssue(config, {
+  const issue = await createIssue(remoteConfig, {
     title: `${prefix} [${params.reporterName}] ${params.title}`,
     body: issueBody,
     labels,
@@ -395,15 +443,15 @@ export async function submitFeedback(
 
   // 4. For QA only: add as sub-issue under version parent
   if (isQa && parentIssue) {
-    await addSubIssue(config, parentIssue.number, issue.id);
+    await addSubIssue(remoteConfig, parentIssue.number, issue.id);
   }
 
   // 5. Add to project board
-  if (config.projectId) {
-    const itemId = await addToProject(config, issue.node_id);
+  if (remoteConfig.projectId) {
+    const itemId = await addToProject(remoteConfig, issue.node_id);
     // QA: set Status to "QA" tab; Task: remains No status
     if (isQa && itemId) {
-      await setProjectItemStatus(config, itemId);
+      await setProjectItemStatus(remoteConfig, itemId);
     }
   }
 
@@ -414,7 +462,10 @@ export async function submitFeedback(
   };
 }
 
-function buildBugIssueBody(params: FeedpinFeedbackParams, screenshotUrl?: string): string {
+function buildBugIssueBody(
+  params: FeedpinFeedbackParams,
+  screenshotUrl?: string,
+): string {
   const priorityLabel = PRIORITY_LABELS[params.priority] || params.priority;
   const typeLabel = TYPE_LABELS[params.feedbackType] || params.feedbackType;
 
@@ -422,47 +473,47 @@ function buildBugIssueBody(params: FeedpinFeedbackParams, screenshotUrl?: string
 
   // Header info
   lines.push(
-    `> **우선순위:** ${priorityLabel} · **유형:** ${typeLabel} · **보고자:** ${params.reporterName || '미입력'}`,
-    ''
+    `> **우선순위:** ${priorityLabel} · **유형:** ${typeLabel} · **보고자:** ${params.reporterName || "미입력"}`,
+    "",
   );
 
   // AS-IS / TO-BE
   lines.push(
-    '## AS-IS (현재 상태)',
-    params.asIs || '_미입력_',
-    '',
-    '## TO-BE (기대 상태)',
-    params.toBe || '_미입력_',
-    ''
+    "## AS-IS (현재 상태)",
+    params.asIs || "_미입력_",
+    "",
+    "## TO-BE (기대 상태)",
+    params.toBe || "_미입력_",
+    "",
   );
 
   // Screenshot
   if (screenshotUrl) {
-    lines.push('## 스크린샷', `![screenshot](${screenshotUrl})`, '');
+    lines.push("## 스크린샷", `![screenshot](${screenshotUrl})`, "");
   }
 
-  lines.push('---', '');
+  lines.push("---", "");
 
   // 페이지 정보
   lines.push(
-    '### 페이지 정보',
-    '| 항목 | 값 |',
-    '|---|---|',
+    "### 페이지 정보",
+    "| 항목 | 값 |",
+    "|---|---|",
     `| URL | ${params.pageUrl} |`,
     `| 선택한 요소 | \`${params.elementTag}\` |`,
     `| 요소 텍스트 | ${params.elementText} |`,
     `| DOM 경로 | \`${params.domPath}\` |`,
     `| CSS 선택자 | \`${params.selector}\` |`,
-    ''
+    "",
   );
 
   // 계정 정보
   lines.push(
-    '### 계정 정보',
-    '| 항목 | 값 |',
-    '|---|---|',
+    "### 계정 정보",
+    "| 항목 | 값 |",
+    "|---|---|",
     `| 이메일 | ${params.userEmail} |`,
-    `| 역할 | ${params.userRole} |`
+    `| 역할 | ${params.userRole} |`,
   );
 
   if (params.metadata) {
@@ -471,13 +522,13 @@ function buildBugIssueBody(params: FeedpinFeedbackParams, screenshotUrl?: string
     }
   }
 
-  lines.push('');
+  lines.push("");
 
   // 환경 정보
   lines.push(
-    '### 환경 정보',
-    '| 항목 | 값 |',
-    '|---|---|',
+    "### 환경 정보",
+    "| 항목 | 값 |",
+    "|---|---|",
     `| OS | ${params.osName} |`,
     `| 브라우저 | ${params.browserName} |`,
     `| 디바이스 | ${params.deviceType} |`,
@@ -486,8 +537,8 @@ function buildBugIssueBody(params: FeedpinFeedbackParams, screenshotUrl?: string
     `| 픽셀 비율 | ${params.pixelRatio}x |`,
     `| 색상 모드 | ${params.colorScheme} |`,
     `| 언어 | ${params.language} |`,
-    `| 보고 시각 | ${new Date().toISOString()} |`
+    `| 보고 시각 | ${new Date().toISOString()} |`,
   );
 
-  return lines.join('\n');
+  return lines.join("\n");
 }
