@@ -1,29 +1,29 @@
 {
-  "name": "@sdm/feedpin",
+  "name": "@seamos/feedpin",
   "version": "0.1.0",
   "description": "QA feedback overlay for React apps — capture screenshots, collect metadata, and create GitHub Issues",
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.js",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
       },
       "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
       }
     },
     "./server": {
       "import": {
-        "types": "./dist/server.d.ts",
-        "default": "./dist/server.js"
+        "types": "./dist/server.d.mts",
+        "default": "./dist/server.mjs"
       },
       "require": {
-        "types": "./dist/server.d.cts",
-        "default": "./dist/server.cjs"
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
       }
     }
   },
@@ -51,6 +51,7 @@
     "html-to-image": "^1.11.13"
   },
   "devDependencies": {
+    "@types/node": "^25.6.0",
     "@types/react": "^19.2.14",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3"

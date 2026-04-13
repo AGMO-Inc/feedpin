@@ -7,7 +7,7 @@ export default defineConfig([
     dts: true,
     splitting: false,
     clean: true,
-    external: ['react', 'react-dom', 'html-to-image'],
+    external: ['react', 'react-dom', 'html-to-image', 'fs', 'fs/promises', 'path', 'node:fs', 'node:path', './local', '../api/local'],
     banner: {
       js: "'use client';",
     },
@@ -18,5 +18,12 @@ export default defineConfig([
     dts: true,
     splitting: false,
     external: ['react', 'react-dom'],
+  },
+  {
+    entry: { local: 'src/api/local.ts' },
+    format: ['esm', 'cjs'],
+    dts: false,
+    splitting: false,
+    external: ['fs', 'fs/promises', 'path', 'node:fs', 'node:path'],
   },
 ]);
